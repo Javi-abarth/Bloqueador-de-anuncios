@@ -3,7 +3,7 @@
 
 services:
   netshield:
-    build: .
+    image: ghcr.io/javi-abarth/bloqueador-de-anuncios:latest
     container_name: netshield-dns
     restart: unless-stopped
     environment:

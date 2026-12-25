@@ -1,5 +1,8 @@
 # Stage 1: Build static Go binary (pure Go, no CGO needed thanks to modernc.org/sqlite)
-FROM golang:1.24-alpine AS builder
+FROM --platform=$BUILDPLATFORM golang:1.24-alpine AS builder
+
+ARG TARGETOS=linux
+ARG TARGETARCH=amd64
 
 WORKDIR /src
 
@@ -7,10 +10,10 @@ COPY go.mod go.sum* ./
 RUN go mod download
 
 COPY . .
-RUN CGO_ENABLED=0 GOOS=linux go build -trimpath -ldflags="-s -w" -o /out/netshield ./cmd/sinkhole \
+RUN CGO_ENABLED=0 GOOS=${TARGETOS} GOARCH=${TARGETARCH} go build -trimpath -ldflags="-s -w" -o /out/netshield ./cmd/sinkhole \
     && mkdir -p /out/data
 
-# Stage 2: Minimal distroless image (< 15 MB) with CA certs and tzdata
+# Stage 2: Minimal distroless image (< 25 MB) with CA certs and tzdata
 FROM gcr.io/distroless/static-debian12:latest
 
 COPY --from=builder /out/netshield /usr/local/bin/netshield
