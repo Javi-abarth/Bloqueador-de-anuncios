@@ -1,0 +1,38 @@
+# Configuración para QNAP Container Station usando el driver de red qnet con IP estática.
+# Sustituye los valores comentados por los de tu red local antes de desplegar.
+
+services:
+  netshield:
+    build: .
+    container_name: netshield-dns
+    restart: unless-stopped
+    environment:
+      - TZ=Europe/Madrid
+      - ADMIN_PASSWORD=cambia_esta_contrasena_segura
+      - UPSTREAM_DNS=1.1.1.1:53,9.9.9.9:53
+      - BLOCKLIST_REFRESH_HOURS=24
+      - DATA_DIR=/data
+    volumes:
+      # Ruta persistente en tu NAS QNAP (ajusta según tu carpeta compartida)
+      - /share/Container/netshield/data:/data
+    networks:
+      qnet_static:
+        # IP estática libre en tu red local que usarán tus dispositivos como servidor DNS
+        ipv4_address: 192.168.1.53
+
+networks:
+  qnet_static:
+    driver: qnet
+    driver_opts:
+      # Interfaz física o bridge del NAS QNAP (consulta en Virtual Switch: ej. eth0, eth1, qvs0)
+      iface: "eth1"
+    ipam:
+      driver: qnet
+      options:
+        # Interfaz física o bridge del NAS QNAP (debe coincidir con iface arriba)
+        iface: "eth1"
+      config:
+        # Subred de tu red doméstica (ej. 192.168.1.0/24)
+        - subnet: 192.168.1.0/24
+          # Puerta de enlace / router de tu red (ej. 192.168.1.1)
+          gateway: 192.168.1.1

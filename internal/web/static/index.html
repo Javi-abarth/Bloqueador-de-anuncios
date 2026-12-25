@@ -1,0 +1,681 @@
+<!DOCTYPE html>
+<html lang="es" class="dark">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>NetShield — DNS Sinkhole</title>
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      darkMode: 'class',
+      theme: {
+        extend: {
+          colors: {
+            slatebg: '#0b0f19',
+            cardbg: '#111827',
+            borderbg: '#1f2937'
+          }
+        }
+      }
+    };
+  </script>
+  <script defer src="https://cdn.jsdelivr.net/npm/alpinejs@3.14.8/dist/cdn.min.js"></script>
+  <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.7/dist/chart.umd.min.js"></script>
+  <style>
+    [x-cloak] { display: none !important; }
+    body { background-color: #0b0f19; color: #f3f4f6; }
+    ::-webkit-scrollbar { width: 8px; height: 8px; }
+    ::-webkit-scrollbar-track { background: #0b0f19; }
+    ::-webkit-scrollbar-thumb { background: #374151; border-radius: 4px; }
+  </style>
+</head>
+<body class="min-h-screen antialiased" x-data="app()" x-init="init()" x-cloak>
+
+  <!-- Toast notification -->
+  <div x-show="toast.show"
+       x-transition
+       class="fixed bottom-5 right-5 z-50 px-4 py-3 rounded-lg shadow-xl text-sm font-medium border"
+       :class="toast.type === 'error' ? 'bg-rose-950/95 border-rose-700 text-rose-100' : 'bg-emerald-950/95 border-emerald-700 text-emerald-100'">
+    <span x-text="toast.message"></span>
+  </div>
+
+  <!-- Login Screen -->
+  <div x-show="!loading && !authenticated" class="min-h-screen flex items-center justify-center p-4">
+    <div class="w-full max-w-md bg-cardbg border border-borderbg rounded-2xl p-8 shadow-2xl">
+      <div class="flex items-center gap-3 mb-6">
+        <div class="w-10 h-10 rounded-xl bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+          <svg class="w-6 h-6 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+            <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            <path stroke-linecap="round" stroke-linejoin="round" d="m9 12 2 2 4-4"/>
+          </svg>
+        </div>
+        <div>
+          <h1 class="text-xl font-bold tracking-tight text-white">NetShield DNS</h1>
+          <p class="text-xs text-gray-400">Bloqueador de anuncios y rastreadores</p>
+        </div>
+      </div>
+
+      <form @submit.prevent="login()" class="space-y-4">
+        <div>
+          <label class="block text-sm font-medium text-gray-300 mb-1.5">Contraseña de administración</label>
+          <input type="password" x-model="password" required autofocus
+                 placeholder="Introduce ADMIN_PASSWORD"
+                 class="w-full px-3.5 py-2.5 rounded-lg bg-slatebg border border-gray-700 text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500 focus:border-emerald-500" />
+        </div>
+        <p x-show="loginError" x-text="loginError" class="text-sm text-rose-400"></p>
+        <button type="submit"
+                class="w-full py-2.5 px-4 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-white font-semibold transition">
+          Acceder al panel
+        </button>
+      </form>
+    </div>
+  </div>
+
+  <!-- Main App Shell -->
+  <div x-show="authenticated" class="min-h-screen flex flex-col">
+    <!-- Top Navbar -->
+    <header class="bg-cardbg/90 backdrop-blur border-b border-borderbg sticky top-0 z-40">
+      <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8 h-16 flex items-center justify-between gap-4">
+        <div class="flex items-center gap-3">
+          <div class="w-9 h-9 rounded-lg bg-emerald-500/15 border border-emerald-500/30 flex items-center justify-center">
+            <svg class="w-5 h-5 text-emerald-400" fill="none" stroke="currentColor" stroke-width="2" viewBox="0 0 24 24">
+              <path stroke-linecap="round" stroke-linejoin="round" d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/>
+            </svg>
+          </div>
+          <div>
+            <div class="font-bold text-white leading-tight">NetShield</div>
+            <div class="text-[11px] text-emerald-400 flex items-center gap-1.5">
+              <span class="inline-block w-2 h-2 rounded-full bg-emerald-400 animate-pulse"></span>
+              <span x-text="formatNumber(stats.blocker.blocked_domains) + ' dominios activos'"></span>
+            </div>
+          </div>
+        </div>
+
+        <nav class="flex items-center gap-1 bg-slatebg/80 p-1 rounded-xl border border-borderbg">
+          <button @click="switchTab('dashboard')"
+                  class="px-3.5 py-1.5 rounded-lg text-sm font-medium transition"
+                  :class="tab === 'dashboard' ? 'bg-gray-800 text-white shadow' : 'text-gray-400 hover:text-white'">
+            Dashboard
+          </button>
+          <button @click="switchTab('logs')"
+                  class="px-3.5 py-1.5 rounded-lg text-sm font-medium transition"
+                  :class="tab === 'logs' ? 'bg-gray-800 text-white shadow' : 'text-gray-400 hover:text-white'">
+            Query Log
+          </button>
+          <button @click="switchTab('settings')"
+                  class="px-3.5 py-1.5 rounded-lg text-sm font-medium transition"
+                  :class="tab === 'settings' ? 'bg-gray-800 text-white shadow' : 'text-gray-400 hover:text-white'">
+            Configuración
+          </button>
+        </nav>
+
+        <button @click="logout()"
+                class="text-xs px-3 py-1.5 rounded-lg border border-gray-700 text-gray-300 hover:bg-gray-800 transition">
+          Salir
+        </button>
+      </div>
+    </header>
+
+    <main class="max-w-7xl w-full mx-auto px-4 sm:px-6 lg:px-8 py-6 space-y-6 flex-1">
+
+      <!-- TAB: DASHBOARD -->
+      <section x-show="tab === 'dashboard'" class="space-y-6">
+        <!-- KPI Cards -->
+        <div class="grid grid-cols-2 lg:grid-cols-4 gap-4">
+          <div class="bg-cardbg border border-borderbg rounded-xl p-5">
+            <p class="text-xs font-medium text-gray-400 uppercase tracking-wider">Consultas (24h)</p>
+            <p class="mt-2 text-3xl font-bold text-white" x-text="formatNumber(stats.summary.total_queries)"></p>
+            <p class="mt-1 text-xs text-gray-500">Permitidas: <span x-text="formatNumber(stats.summary.allowed_queries)"></span></p>
+          </div>
+          <div class="bg-cardbg border border-borderbg rounded-xl p-5">
+            <p class="text-xs font-medium text-gray-400 uppercase tracking-wider">Bloqueadas</p>
+            <p class="mt-2 text-3xl font-bold text-rose-400" x-text="formatNumber(stats.summary.blocked_queries)"></p>
+            <p class="mt-1 text-xs text-gray-500">Blacklist + Listas activas</p>
+          </div>
+          <div class="bg-cardbg border border-borderbg rounded-xl p-5">
+            <p class="text-xs font-medium text-gray-400 uppercase tracking-wider">% de bloqueo</p>
+            <p class="mt-2 text-3xl font-bold text-amber-400" x-text="stats.summary.blocked_percent.toFixed(1) + '%'"></p>
+            <p class="mt-1 text-xs text-gray-500">Últimas 24 horas</p>
+          </div>
+          <div class="bg-cardbg border border-borderbg rounded-xl p-5">
+            <p class="text-xs font-medium text-gray-400 uppercase tracking-wider">Cacheadas</p>
+            <p class="mt-2 text-3xl font-bold text-sky-400" x-text="formatNumber(stats.summary.cached_queries)"></p>
+            <p class="mt-1 text-xs text-gray-500">En caché: <span x-text="formatNumber(stats.cache_size)"></span> entradas</p>
+          </div>
+        </div>
+
+        <!-- Hourly Chart -->
+        <div class="bg-cardbg border border-borderbg rounded-xl p-5">
+          <div class="flex items-center justify-between mb-4">
+            <h2 class="text-sm font-semibold text-white">Actividad DNS por horas (24h)</h2>
+            <button @click="loadStats()" class="text-xs text-emerald-400 hover:text-emerald-300">Actualizar</button>
+          </div>
+          <div class="h-64">
+            <canvas id="hourlyChart"></canvas>
+          </div>
+        </div>
+
+        <!-- Top Lists -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <div class="bg-cardbg border border-borderbg rounded-xl p-5">
+            <h2 class="text-sm font-semibold text-white mb-4">Top dominios bloqueados</h2>
+            <div x-show="stats.top_blocked.length === 0" class="text-sm text-gray-500 py-6 text-center">
+              Sin dominios bloqueados aún
+            </div>
+            <div class="space-y-2.5">
+              <template x-for="item in stats.top_blocked" :key="item.key">
+                <div>
+                  <div class="flex justify-between text-xs mb-1 gap-2">
+                    <span class="text-gray-200 truncate font-mono" x-text="item.key"></span>
+                    <span class="text-rose-400 font-semibold shrink-0" x-text="formatNumber(item.count)"></span>
+                  </div>
+                  <div class="w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                    <div class="h-full bg-rose-500 rounded-full"
+                         :style="'width: ' + Math.max(4, (item.count / maxCount(stats.top_blocked)) * 100) + '%'"></div>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+
+          <div class="bg-cardbg border border-borderbg rounded-xl p-5">
+            <h2 class="text-sm font-semibold text-white mb-4">Top clientes por IP</h2>
+            <div x-show="stats.top_clients.length === 0" class="text-sm text-gray-500 py-6 text-center">
+              Sin clientes registrados aún
+            </div>
+            <div class="space-y-2.5">
+              <template x-for="item in stats.top_clients" :key="item.key">
+                <div>
+                  <div class="flex justify-between text-xs mb-1 gap-2">
+                    <span class="text-gray-200 truncate font-mono" x-text="item.key"></span>
+                    <span class="text-sky-400 font-semibold shrink-0" x-text="formatNumber(item.count)"></span>
+                  </div>
+                  <div class="w-full h-1.5 bg-gray-800 rounded-full overflow-hidden">
+                    <div class="h-full bg-sky-500 rounded-full"
+                         :style="'width: ' + Math.max(4, (item.count / maxCount(stats.top_clients)) * 100) + '%'"></div>
+                  </div>
+                </div>
+              </template>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: QUERY LOG -->
+      <section x-show="tab === 'logs'" class="space-y-4">
+        <div class="bg-cardbg border border-borderbg rounded-xl p-4 flex flex-wrap items-center gap-3">
+          <input type="text" x-model="logSearch" @input.debounce.300ms="loadLogs()"
+                 placeholder="Buscar dominio o IP..."
+                 class="flex-1 min-w-[200px] px-3.5 py-2 rounded-lg bg-slatebg border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+          <select x-model="logAction" @change="loadLogs()"
+                  class="px-3 py-2 rounded-lg bg-slatebg border border-gray-700 text-sm text-white focus:outline-none">
+            <option value="all">Todas las acciones</option>
+            <option value="blocked">Bloqueadas</option>
+            <option value="allowed">Permitidas</option>
+            <option value="cached">Cacheadas</option>
+          </select>
+          <button @click="loadLogs()"
+                  class="px-3.5 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 text-sm text-white transition">
+            Refrescar
+          </button>
+        </div>
+
+        <div class="bg-cardbg border border-borderbg rounded-xl overflow-hidden">
+          <div class="overflow-x-auto">
+            <table class="w-full text-left text-sm">
+              <thead class="bg-slatebg/60 text-xs uppercase text-gray-400 border-b border-borderbg">
+                <tr>
+                  <th class="px-4 py-3">Hora</th>
+                  <th class="px-4 py-3">Cliente</th>
+                  <th class="px-4 py-3">Dominio</th>
+                  <th class="px-4 py-3">Tipo</th>
+                  <th class="px-4 py-3">Acción</th>
+                  <th class="px-4 py-3">Latencia</th>
+                  <th class="px-4 py-3 text-right">Regla rápida</th>
+                </tr>
+              </thead>
+              <tbody class="divide-y divide-borderbg">
+                <template x-for="row in logs" :key="row.id">
+                  <tr class="hover:bg-gray-800/40 transition">
+                    <td class="px-4 py-2.5 text-xs text-gray-400 whitespace-nowrap" x-text="formatTime(row.timestamp)"></td>
+                    <td class="px-4 py-2.5 font-mono text-xs text-gray-300 whitespace-nowrap" x-text="row.client_ip"></td>
+                    <td class="px-4 py-2.5 font-mono text-xs text-white max-w-xs truncate" :title="row.domain" x-text="row.domain"></td>
+                    <td class="px-4 py-2.5 text-xs text-gray-400" x-text="row.qtype"></td>
+                    <td class="px-4 py-2.5 whitespace-nowrap">
+                      <span class="px-2 py-0.5 rounded-full text-[11px] font-semibold"
+                            :class="{
+                              'bg-rose-500/15 text-rose-400 border border-rose-500/30': row.action === 'blocked',
+                              'bg-emerald-500/15 text-emerald-400 border border-emerald-500/30': row.action === 'allowed',
+                              'bg-sky-500/15 text-sky-400 border border-sky-500/30': row.action === 'cached'
+                            }"
+                            x-text="actionLabel(row.action)"></span>
+                    </td>
+                    <td class="px-4 py-2.5 text-xs text-gray-400 whitespace-nowrap" x-text="row.response_ms + ' ms'"></td>
+                    <td class="px-4 py-2.5 text-right whitespace-nowrap space-x-1.5">
+                      <button @click="quickRule(row.domain, 'whitelist')"
+                              class="px-2 py-1 text-[11px] rounded bg-emerald-500/15 hover:bg-emerald-500/25 text-emerald-300 border border-emerald-500/30 transition">
+                        + Whitelist
+                      </button>
+                      <button @click="quickRule(row.domain, 'blacklist')"
+                              class="px-2 py-1 text-[11px] rounded bg-rose-500/15 hover:bg-rose-500/25 text-rose-300 border border-rose-500/30 transition">
+                        + Blacklist
+                      </button>
+                    </td>
+                  </tr>
+                </template>
+                <tr x-show="logs.length === 0">
+                  <td colspan="7" class="px-4 py-10 text-center text-sm text-gray-500">
+                    No hay consultas DNS que coincidan con el filtro.
+                  </td>
+                </tr>
+              </tbody>
+            </table>
+          </div>
+        </div>
+      </section>
+
+      <!-- TAB: SETTINGS -->
+      <section x-show="tab === 'settings'" class="space-y-6">
+
+        <!-- Blocklists -->
+        <div class="bg-cardbg border border-borderbg rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-semibold text-white">Listas de bloqueo</h2>
+              <p class="text-xs text-gray-400">Soporta formato hosts y lista de dominios. Actualización automática cada 24h.</p>
+            </div>
+            <button @click="refreshBlocklists()"
+                    class="px-3.5 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white transition">
+              Forzar actualización
+            </button>
+          </div>
+
+          <form @submit.prevent="addBlocklist()" class="grid grid-cols-1 sm:grid-cols-12 gap-2.5">
+            <input type="text" x-model="newList.name" placeholder="Nombre (ej. AdAway)"
+                   class="sm:col-span-3 px-3 py-2 rounded-lg bg-slatebg border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            <input type="url" x-model="newList.url" required placeholder="https://..."
+                   class="sm:col-span-7 px-3 py-2 rounded-lg bg-slatebg border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            <button type="submit"
+                    class="sm:col-span-2 px-3 py-2 rounded-lg bg-gray-800 hover:bg-gray-700 border border-gray-700 text-sm font-medium text-white transition">
+              Añadir lista
+            </button>
+          </form>
+
+          <div class="divide-y divide-borderbg border border-borderbg rounded-lg overflow-hidden">
+            <template x-for="bl in blocklists" :key="bl.id">
+              <div class="p-3.5 flex flex-wrap items-center justify-between gap-3 bg-slatebg/40">
+                <div class="min-w-0 flex-1">
+                  <div class="flex items-center gap-2">
+                    <span class="font-medium text-sm text-white" x-text="bl.name"></span>
+                    <span class="text-xs px-2 py-0.5 rounded-full bg-gray-800 text-gray-300"
+                          x-text="formatNumber(bl.domain_count) + ' dominios'"></span>
+                    <span x-show="bl.last_error" class="text-xs px-2 py-0.5 rounded-full bg-rose-500/20 text-rose-300" :title="bl.last_error">Error</span>
+                  </div>
+                  <div class="text-xs text-gray-500 font-mono truncate" x-text="bl.url"></div>
+                </div>
+                <div class="flex items-center gap-2">
+                  <button @click="toggleBlocklist(bl)"
+                          class="px-3 py-1 rounded-lg text-xs font-medium border transition"
+                          :class="bl.enabled ? 'bg-emerald-500/15 text-emerald-300 border-emerald-500/30' : 'bg-gray-800 text-gray-400 border-gray-700'"
+                          x-text="bl.enabled ? 'Activa' : 'Pausada'"></button>
+                  <button @click="deleteBlocklist(bl.id)"
+                          class="px-2.5 py-1 rounded-lg text-xs text-rose-400 hover:bg-rose-500/15 border border-rose-500/20 transition">
+                    Eliminar
+                  </button>
+                </div>
+              </div>
+            </template>
+          </div>
+        </div>
+
+        <!-- Whitelist / Blacklist -->
+        <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
+          <!-- Whitelist -->
+          <div class="bg-cardbg border border-borderbg rounded-xl p-5 space-y-4">
+            <h2 class="text-base font-semibold text-emerald-400">Whitelist (Prioridad absoluta)</h2>
+            <form @submit.prevent="addRule('whitelist')" class="flex gap-2">
+              <input type="text" x-model="newWhitelist" required placeholder="dominio.com"
+                     class="flex-1 px-3 py-2 rounded-lg bg-slatebg border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+              <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-xs font-semibold text-white">Añadir</button>
+            </form>
+            <div class="max-h-64 overflow-y-auto divide-y divide-borderbg">
+              <template x-for="r in rules.filter(x => x.type === 'whitelist')" :key="r.id">
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <span class="font-mono text-xs text-gray-200 truncate" x-text="r.domain"></span>
+                  <button @click="deleteRule(r.id)" class="text-xs text-rose-400 hover:text-rose-300">Eliminar</button>
+                </div>
+              </template>
+              <p x-show="rules.filter(x => x.type === 'whitelist').length === 0" class="text-xs text-gray-500 py-4 text-center">Sin dominios en whitelist</p>
+            </div>
+          </div>
+
+          <!-- Blacklist -->
+          <div class="bg-cardbg border border-borderbg rounded-xl p-5 space-y-4">
+            <h2 class="text-base font-semibold text-rose-400">Blacklist manual</h2>
+            <form @submit.prevent="addRule('blacklist')" class="flex gap-2">
+              <input type="text" x-model="newBlacklist" required placeholder="tracker.ejemplo.com"
+                     class="flex-1 px-3 py-2 rounded-lg bg-slatebg border border-gray-700 text-sm text-white placeholder-gray-500 focus:outline-none focus:ring-2 focus:ring-rose-500" />
+              <button type="submit" class="px-4 py-2 rounded-lg bg-rose-600 hover:bg-rose-500 text-xs font-semibold text-white">Bloquear</button>
+            </form>
+            <div class="max-h-64 overflow-y-auto divide-y divide-borderbg">
+              <template x-for="r in rules.filter(x => x.type === 'blacklist')" :key="r.id">
+                <div class="py-2 flex items-center justify-between gap-2">
+                  <span class="font-mono text-xs text-gray-200 truncate" x-text="r.domain"></span>
+                  <button @click="deleteRule(r.id)" class="text-xs text-rose-400 hover:text-rose-300">Eliminar</button>
+                </div>
+              </template>
+              <p x-show="rules.filter(x => x.type === 'blacklist').length === 0" class="text-xs text-gray-500 py-4 text-center">Sin dominios en blacklist</p>
+            </div>
+          </div>
+        </div>
+
+        <!-- Upstream DNS & Cache -->
+        <div class="bg-cardbg border border-borderbg rounded-xl p-5 space-y-4">
+          <div class="flex flex-wrap items-center justify-between gap-3">
+            <div>
+              <h2 class="text-base font-semibold text-white">Servidores DNS Upstream</h2>
+              <p class="text-xs text-gray-400">Separados por coma (ej. <code>1.1.1.1:53, 9.9.9.9:53</code>).</p>
+            </div>
+            <button @click="clearCache()"
+                    class="px-3 py-1.5 rounded-lg border border-sky-500/30 bg-sky-500/10 hover:bg-sky-500/20 text-sky-300 text-xs font-medium transition">
+              Vaciar caché DNS
+            </button>
+          </div>
+          <div class="flex flex-wrap gap-2">
+            <button @click="upstreamsInput = '1.1.1.1:53, 9.9.9.9:53'" class="px-2.5 py-1 rounded text-xs bg-gray-800 hover:bg-gray-700 text-gray-300">Cloudflare + Quad9</button>
+            <button @click="upstreamsInput = '1.1.1.1:53, 1.0.0.1:53'" class="px-2.5 py-1 rounded text-xs bg-gray-800 hover:bg-gray-700 text-gray-300">Cloudflare</button>
+            <button @click="upstreamsInput = '9.9.9.9:53, 149.112.112.112:53'" class="px-2.5 py-1 rounded text-xs bg-gray-800 hover:bg-gray-700 text-gray-300">Quad9</button>
+            <button @click="upstreamsInput = '8.8.8.8:53, 8.8.4.4:53'" class="px-2.5 py-1 rounded text-xs bg-gray-800 hover:bg-gray-700 text-gray-300">Google</button>
+          </div>
+          <form @submit.prevent="saveUpstreams()" class="flex flex-wrap gap-2.5">
+            <input type="text" x-model="upstreamsInput" required
+                   class="flex-1 min-w-[260px] px-3.5 py-2 rounded-lg bg-slatebg border border-gray-700 font-mono text-sm text-white focus:outline-none focus:ring-2 focus:ring-emerald-500" />
+            <button type="submit" class="px-4 py-2 rounded-lg bg-emerald-600 hover:bg-emerald-500 text-sm font-semibold text-white transition">
+              Guardar DNS
+            </button>
+          </form>
+        </div>
+
+      </section>
+    </main>
+  </div>
+
+  <script>
+    let hourlyChartInstance = null;
+
+    function app() {
+      return {
+        loading: true,
+        authenticated: false,
+        password: '',
+        loginError: '',
+        tab: 'dashboard',
+        toast: { show: false, message: '', type: 'ok' },
+        stats: {
+          summary: { total_queries: 0, blocked_queries: 0, cached_queries: 0, allowed_queries: 0, blocked_percent: 0 },
+          hourly: [],
+          top_blocked: [],
+          top_clients: [],
+          blocker: { blocked_domains: 0, whitelist_count: 0, blacklist_count: 0, refreshing: false },
+          cache_size: 0
+        },
+        logs: [],
+        logSearch: '',
+        logAction: 'all',
+        blocklists: [],
+        newList: { name: '', url: '' },
+        rules: [],
+        newWhitelist: '',
+        newBlacklist: '',
+        upstreamsInput: '1.1.1.1:53, 9.9.9.9:53',
+
+        async init() {
+          try {
+            const res = await fetch('/api/auth/status');
+            const data = await res.json();
+            this.authenticated = !!data.authenticated;
+            if (this.authenticated) {
+              await this.loadAll();
+            }
+          } catch (e) {
+            console.error(e);
+          } finally {
+            this.loading = false;
+          }
+          setInterval(() => {
+            if (!this.authenticated) return;
+            if (this.tab === 'dashboard') this.loadStats();
+            if (this.tab === 'logs') this.loadLogs();
+          }, 10000);
+        },
+
+        showToast(message, type = 'ok') {
+          this.toast = { show: true, message, type };
+          setTimeout(() => { this.toast.show = false; }, 3200);
+        },
+
+        async login() {
+          this.loginError = '';
+          const res = await fetch('/api/login', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ password: this.password })
+          });
+          if (!res.ok) {
+            const data = await res.json().catch(() => ({}));
+            this.loginError = data.error || 'Contraseña incorrecta';
+            return;
+          }
+          this.password = '';
+          this.authenticated = true;
+          await this.loadAll();
+        },
+
+        async logout() {
+          await fetch('/api/logout', { method: 'POST' });
+          this.authenticated = false;
+        },
+
+        async switchTab(t) {
+          this.tab = t;
+          if (t === 'dashboard') await this.loadStats();
+          if (t === 'logs') await this.loadLogs();
+          if (t === 'settings') await this.loadSettings();
+        },
+
+        async loadAll() {
+          await Promise.all([this.loadStats(), this.loadLogs(), this.loadSettings()]);
+        },
+
+        async api(url, opts = {}) {
+          const res = await fetch(url, opts);
+          if (res.status === 401) {
+            this.authenticated = false;
+            throw new Error('Sesión expirada');
+          }
+          return res;
+        },
+
+        async loadStats() {
+          const res = await this.api('/api/stats');
+          this.stats = await res.json();
+          this.$nextTick(() => this.renderChart());
+        },
+
+        renderChart() {
+          const canvas = document.getElementById('hourlyChart');
+          if (!canvas) return;
+          const labels = this.stats.hourly.map(h => h.hour);
+          const allowed = this.stats.hourly.map(h => h.allowed);
+          const cached = this.stats.hourly.map(h => h.cached);
+          const blocked = this.stats.hourly.map(h => h.blocked);
+
+          if (hourlyChartInstance) {
+            hourlyChartInstance.data.labels = labels;
+            hourlyChartInstance.data.datasets[0].data = allowed;
+            hourlyChartInstance.data.datasets[1].data = cached;
+            hourlyChartInstance.data.datasets[2].data = blocked;
+            hourlyChartInstance.update();
+            return;
+          }
+          hourlyChartInstance = new Chart(canvas, {
+            type: 'bar',
+            data: {
+              labels,
+              datasets: [
+                { label: 'Permitidas', data: allowed, backgroundColor: 'rgba(16, 185, 129, 0.75)', borderRadius: 3 },
+                { label: 'Cacheadas', data: cached, backgroundColor: 'rgba(56, 189, 248, 0.75)', borderRadius: 3 },
+                { label: 'Bloqueadas', data: blocked, backgroundColor: 'rgba(244, 63, 94, 0.85)', borderRadius: 3 }
+              ]
+            },
+            options: {
+              responsive: true,
+              maintainAspectRatio: false,
+              scales: {
+                x: { stacked: true, ticks: { color: '#9ca3af', maxTicksLimit: 12 }, grid: { display: false } },
+                y: { stacked: true, beginAtZero: true, ticks: { color: '#9ca3af', precision: 0 }, grid: { color: 'rgba(255,255,255,0.06)' } }
+              },
+              plugins: {
+                legend: { labels: { color: '#d1d5db', boxWidth: 12, font: { size: 11 } } }
+              }
+            }
+          });
+        },
+
+        async loadLogs() {
+          const params = new URLSearchParams({
+            search: this.logSearch,
+            action: this.logAction,
+            limit: '150'
+          });
+          const res = await this.api('/api/logs?' + params.toString());
+          this.logs = await res.json();
+        },
+
+        async loadSettings() {
+          const [blRes, rlRes, upRes] = await Promise.all([
+            this.api('/api/blocklists'),
+            this.api('/api/rules'),
+            this.api('/api/settings/upstreams')
+          ]);
+          this.blocklists = await blRes.json();
+          this.rules = await rlRes.json();
+          const upData = await upRes.json();
+          this.upstreamsInput = (upData.upstreams || []).join(', ');
+        },
+
+        async quickRule(domain, type) {
+          const res = await this.api('/api/rules', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ domain, type, comment: 'Añadido desde Query Log' })
+          });
+          if (!res.ok) {
+            this.showToast('Error al guardar regla', 'error');
+            return;
+          }
+          this.showToast(`${domain} añadido a ${type}`);
+          await this.loadSettings();
+        },
+
+        async addRule(type) {
+          const domain = type === 'whitelist' ? this.newWhitelist : this.newBlacklist;
+          const res = await this.api('/api/rules', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ domain, type })
+          });
+          if (!res.ok) {
+            this.showToast('Dominio inválido', 'error');
+            return;
+          }
+          if (type === 'whitelist') this.newWhitelist = '';
+          else this.newBlacklist = '';
+          this.showToast(`Dominio añadido a ${type}`);
+          await this.loadSettings();
+        },
+
+        async deleteRule(id) {
+          await this.api(`/api/rules/${id}`, { method: 'DELETE' });
+          this.showToast('Regla eliminada');
+          await this.loadSettings();
+        },
+
+        async addBlocklist() {
+          const res = await this.api('/api/blocklists', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(this.newList)
+          });
+          if (!res.ok) {
+            const d = await res.json().catch(() => ({}));
+            this.showToast(d.error || 'Error añadiendo lista', 'error');
+            return;
+          }
+          this.newList = { name: '', url: '' };
+          this.showToast('Lista añadida; descargando en segundo plano...');
+          await this.loadSettings();
+        },
+
+        async toggleBlocklist(bl) {
+          await this.api(`/api/blocklists/${bl.id}`, {
+            method: 'PATCH',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ enabled: !bl.enabled })
+          });
+          this.showToast(bl.enabled ? 'Lista pausada' : 'Lista activada');
+          await this.loadSettings();
+        },
+
+        async deleteBlocklist(id) {
+          await this.api(`/api/blocklists/${id}`, { method: 'DELETE' });
+          this.showToast('Lista eliminada');
+          await this.loadSettings();
+        },
+
+        async refreshBlocklists() {
+          await this.api('/api/blocklists/refresh', { method: 'POST' });
+          this.showToast('Actualización de listas iniciada en segundo plano');
+          setTimeout(() => { this.loadSettings(); this.loadStats(); }, 3000);
+        },
+
+        async saveUpstreams() {
+          const upstreams = this.upstreamsInput.split(',').map(s => s.trim()).filter(Boolean);
+          const res = await this.api('/api/settings/upstreams', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ upstreams })
+          });
+          if (!res.ok) {
+            this.showToast('Error guardando DNS upstream', 'error');
+            return;
+          }
+          this.showToast('Servidores DNS upstream actualizados');
+          await this.loadSettings();
+        },
+
+        async clearCache() {
+          await this.api('/api/cache/clear', { method: 'POST' });
+          this.showToast('Caché DNS vaciada');
+          await this.loadStats();
+        },
+
+        formatNumber(n) {
+          return Number(n || 0).toLocaleString('es-ES');
+        },
+        formatTime(ts) {
+          return new Date(ts * 1000).toLocaleTimeString('es-ES', { hour12: false });
+        },
+        actionLabel(a) {
+          if (a === 'blocked') return 'Bloqueado';
+          if (a === 'cached') return 'Cacheado';
+          return 'Permitido';
+        },
+        maxCount(list) {
+          return list.reduce((m, x) => Math.max(m, x.count), 1);
+        }
+      };
+    }
+  </script>
+</body>
+</html>
